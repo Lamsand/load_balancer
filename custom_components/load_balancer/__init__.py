@@ -92,15 +92,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         cancel_disable_timer()
         cancel_enable_timer()
 
+    async def async_disable_on_invalid_input():
+        """Stop charging when a required input sensor is invalid."""
+        cancel_all_timers()
+        runtime_data["definitively_off"] = True
+
+        mode_state = hass.states.get(mode_entity)
+        if not mode_state or mode_state.state != "Off":
+            await hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": mode_entity, "option": "Off"},
+                blocking=True,
+            )
+
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": current_limit_entity, "value": 0.0},
+            blocking=True,
+        )
+
     async def async_recalculate_and_update_current_limit():
         """Recalculate the target current limit and update its number entity."""
         meter_state = hass.states.get(smart_meter_sensor)
         if not meter_state or meter_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            await async_disable_on_invalid_input()
             return
 
         try:
             power_w = float(meter_state.state)
         except ValueError:
+            await async_disable_on_invalid_input()
             return
 
         surplus_w = max(0.0, -(power_w))
@@ -111,10 +134,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
         ):
+            await async_disable_on_invalid_input()
             return
         try:
             active_charging_load = float(active_charging_load_state.state)
         except ValueError:
+            await async_disable_on_invalid_input()
             return
 
         # 1. Haal UI entiteiten op
